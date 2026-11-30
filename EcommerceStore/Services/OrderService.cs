@@ -2,6 +2,7 @@ using EcommerceStore.Models;
 using EcommerceStore.Repositories.Interfaces;
 using EcommerceStore.Services.Interfaces;
 using EcommerceStore.Dtos;
+using EcommerceStore.Infrastructure;
 
 namespace EcommerceStore.Services
 {
@@ -10,15 +11,18 @@ namespace EcommerceStore.Services
         private readonly IUnitOfWork _unitOfWork;
         private readonly ICartService _cartService;
         private readonly ILogger<OrderService> _logger;
+        private readonly CatalogCache _catalogCache;
 
         public OrderService(
             IUnitOfWork unitOfWork,
             ICartService cartService,
-            ILogger<OrderService> logger)
+            ILogger<OrderService> logger,
+            CatalogCache catalogCache)
         {
             _unitOfWork = unitOfWork;
             _cartService = cartService;
             _logger = logger;
+            _catalogCache = catalogCache;
         }
 
         public async Task<Order?> CreateOrderAsync(string userId, CheckoutRequest checkoutModel)
@@ -102,6 +106,7 @@ namespace EcommerceStore.Services
 
                 // Commit transaction
                 await _unitOfWork.CommitTransactionAsync();
+                await _catalogCache.ProductsChangedAsync(order.OrderItems.Select(i => i.ProductId)); // after commit
 
                 _logger.LogInformation("Order created successfully: {OrderNumber} for user {UserId}", 
                     orderNumber, userId);
@@ -261,6 +266,7 @@ namespace EcommerceStore.Services
                 _unitOfWork.Orders.Update(order);
 
                 await _unitOfWork.CommitTransactionAsync();
+                await _catalogCache.ProductsChangedAsync(order.OrderItems.Select(i => i.ProductId)); // stock restored
 
                 _logger.LogInformation("Order {OrderId} cancelled successfully", orderId);
 

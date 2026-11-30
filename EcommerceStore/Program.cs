@@ -10,6 +10,7 @@ using EcommerceStore.Services.Interfaces;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.Caching.Hybrid;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
@@ -130,6 +131,45 @@ builder.Services.AddRateLimiter(options =>
 });
 
 // ---------------------------------------------------------------------------
+// Caching
+//   Redis (if configured) = shared second layer of HybridCache
+//   HybridCache           = DATA cache  (in-memory first, Redis second)
+//   Output cache          = HTTP RESPONSE cache for the public catalog GETs (in memory, tags, 60 s)
+// ---------------------------------------------------------------------------
+var redisConnection = builder.Configuration.GetConnectionString("Redis");
+if (!string.IsNullOrWhiteSpace(redisConnection))
+{
+    // Register Redis BEFORE AddHybridCache: HybridCache uses it automatically as its second layer.
+    builder.Services.AddStackExchangeRedisCache(options =>
+    {
+        options.Configuration = redisConnection;
+        options.InstanceName = "ecommerce:";   // prefix added to every key in Redis
+    });
+}
+
+builder.Services.AddHybridCache(options =>
+{
+    options.DefaultEntryOptions = new HybridCacheEntryOptions
+    {
+        Expiration = TimeSpan.FromMinutes(5),           // lifetime in Redis
+        LocalCacheExpiration = TimeSpan.FromMinutes(1)  // lifetime in this app's memory
+    };
+});
+
+builder.Services.AddOutputCache(options =>
+{
+    options.AddPolicy(CacheKeys.CatalogPolicy, policy => policy
+            .AddPolicy<PublicCatalogCachePolicy>()
+            .Expire(TimeSpan.FromSeconds(60))
+            // only the query keys the endpoints really use, so random ?x=123 can't flood the cache
+            .SetVaryByQuery("searchTerm", "categoryId", "minPrice", "maxPrice", "sortBy", "pageNumber", "pageSize")
+            // CORS headers are part of the cached response: keep one entry per calling origin
+            .SetVaryByHeader("Origin")
+            .Tag(CacheKeys.CatalogTag),
+        excludeDefaultPolicy: true);
+});
+
+// ---------------------------------------------------------------------------
 // Application services (repositories / services unchanged in structure)
 // ---------------------------------------------------------------------------
 builder.Services.AddScoped(typeof(IRepository<>), typeof(Repository<>));
@@ -145,6 +185,7 @@ builder.Services.AddScoped<IOrderService, OrderService>();
 builder.Services.AddScoped<IDashboardService, DashboardService>();
 builder.Services.AddScoped<IImageStorageService, LocalImageStorageService>();
 builder.Services.AddScoped<TokenService>();
+builder.Services.AddSingleton<CatalogCache>();
 
 builder.Services.Configure<SmtpSettings>(builder.Configuration.GetSection("Smtp"));
 builder.Services.AddTransient<IEmailService, EmailSender>();
@@ -188,6 +229,9 @@ builder.Services.AddSwaggerGen(c =>
 });
 
 var app = builder.Build();
+
+app.Logger.LogInformation("Cache provider: {Provider}",
+    string.IsNullOrWhiteSpace(redisConnection) ? "in-memory (Redis NOT configured)" : "Redis");
 
 // ---------------------------------------------------------------------------
 // Migrate + seed (unchanged)
@@ -235,6 +279,7 @@ app.UseCors("react");        // must be before authentication
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseOutputCache();        // after CORS and authorization; serves/stores [OutputCache] endpoints
 
 app.MapControllers();
 

@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace EcommerceStore.Controllers
 {
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     [Route("api/orders")]
     [Authorize]
     public class OrdersController : ApiControllerBase

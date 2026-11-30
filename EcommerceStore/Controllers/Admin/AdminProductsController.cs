@@ -13,18 +13,21 @@ namespace EcommerceStore.Controllers.Admin
         private readonly IProductService _products;
         private readonly ICategoryService _categories;
         private readonly IImageStorageService _images;
+        private readonly CatalogCache _catalogCache;
 
         public AdminProductsController(
             IProductService products,
             ICategoryService categories,
-            IImageStorageService images)
+            IImageStorageService images,
+            CatalogCache catalogCache)
         {
             _products = products;
             _categories = categories;
             _images = images;
+            _catalogCache = catalogCache;
         }
 
-        // GET api/admin/products?includeInactive=true&...
+        // GET api/admin/products?includeInactive=true&...   (never cached: admins need current data)
         [HttpGet]
         public async Task<ActionResult<PagedResult<ProductDto>>> GetProducts([FromQuery] ProductFilter filter)
         {
@@ -48,6 +51,8 @@ namespace EcommerceStore.Controllers.Admin
             if (!await _categories.IsAssignableAsync(request.CategoryId)) return InvalidCategory();
 
             var product = await _products.CreateProductAsync(request);
+            await _catalogCache.ProductChangedAsync(product.ProductId);
+
             return CreatedAtAction(nameof(GetById), new { id = product.ProductId }, product.ToDto(BaseUrl));
         }
 
@@ -59,15 +64,19 @@ namespace EcommerceStore.Controllers.Admin
             var product = await _products.UpdateProductAsync(id, request);
             if (product is null) return NotFound();
 
+            await _catalogCache.ProductChangedAsync(id);
             return product.ToDto(BaseUrl);
         }
 
-        // Soft delete (sets IsActive = false), same as before
+        // Soft delete (sets IsActive = false)
         [HttpDelete("{id:int}")]
         public async Task<IActionResult> Delete(int id)
         {
             var ok = await _products.DeleteProductAsync(id);
-            return ok ? NoContent() : NotFound();
+            if (!ok) return NotFound();
+
+            await _catalogCache.ProductChangedAsync(id);
+            return NoContent();
         }
 
         // POST api/admin/products/5/image   (multipart/form-data, field name: "file")
@@ -79,6 +88,7 @@ namespace EcommerceStore.Controllers.Admin
 
             var imageUrl = await _images.SaveProductImageAsync(file, cancellationToken);
             await _products.SetProductImageAsync(id, imageUrl);
+            await _catalogCache.ProductChangedAsync(id);
 
             var product = await _products.GetProductByIdAsync(id);
             return product!.ToDto(BaseUrl);

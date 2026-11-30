@@ -11,8 +11,13 @@ namespace EcommerceStore.Controllers.Admin
     public class AdminCategoriesController : ApiControllerBase
     {
         private readonly ICategoryService _categories;
+        private readonly CatalogCache _catalogCache;
 
-        public AdminCategoriesController(ICategoryService categories) => _categories = categories;
+        public AdminCategoriesController(ICategoryService categories, CatalogCache catalogCache)
+        {
+            _categories = categories;
+            _catalogCache = catalogCache;
+        }
 
         [HttpGet]
         public async Task<ActionResult<IReadOnlyList<CategoryDto>>> GetAll()
@@ -34,6 +39,8 @@ namespace EcommerceStore.Controllers.Admin
         public async Task<ActionResult<CategoryDto>> Create(CreateCategoryRequest request)
         {
             var category = await _categories.CreateAsync(request);
+            await _catalogCache.CategoriesChangedAsync();
+
             return CreatedAtAction(nameof(GetById), new { id = category.CategoryId }, category.ToDto());
         }
 
@@ -43,15 +50,19 @@ namespace EcommerceStore.Controllers.Admin
             var category = await _categories.UpdateAsync(id, request);
             if (category is null) return NotFound();
 
+            await _catalogCache.CategoriesChangedAsync();
             return category.ToDto();
         }
 
-        // Soft delete (sets IsActive = false), same as before
+        // Soft delete (sets IsActive = false)
         [HttpDelete("{id:int}")]
         public async Task<IActionResult> Delete(int id)
         {
             var ok = await _categories.DeleteAsync(id);
-            return ok ? NoContent() : NotFound();
+            if (!ok) return NotFound();
+
+            await _catalogCache.CategoriesChangedAsync();
+            return NoContent();
         }
     }
 }

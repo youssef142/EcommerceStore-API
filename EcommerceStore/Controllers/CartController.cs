@@ -10,6 +10,7 @@ namespace EcommerceStore.Controllers
     ///  - signed in: send "Authorization: Bearer ..."  -> the user's cart
     ///  - guest:     send "X-Cart-Id: {guid}"           -> the guest cart (React generates the GUID once and stores it)
     /// </summary>
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     [Route("api/cart")]
     public class CartController : ApiControllerBase
     {

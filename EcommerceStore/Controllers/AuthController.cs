@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.RateLimiting;
 namespace EcommerceStore.Controllers
 {
     /// <summary>Replaces Areas/Identity/Pages (Login, Register, ExternalLogin). Issues JWTs.</summary>
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     [Route("api/auth")]
     public class AuthController : ApiControllerBase
     {

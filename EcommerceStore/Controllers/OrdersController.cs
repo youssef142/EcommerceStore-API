@@ -2,8 +2,10 @@ using EcommerceStore.Dtos;
 using EcommerceStore.Infrastructure;
 using EcommerceStore.Models;
 using EcommerceStore.Services.Interfaces;
+using EcommerceStore.Jobs;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Hangfire;
 
 namespace EcommerceStore.Controllers
 {
@@ -12,9 +14,16 @@ namespace EcommerceStore.Controllers
     [Authorize]
     public class OrdersController : ApiControllerBase
     {
-        private readonly IOrderService _orders;
+        private readonly IBackgroundJobClient _jobs;
+        private readonly ILogger<OrdersController> _logger;
+        private readonly IOrderService _orders; 
 
-        public OrdersController(IOrderService orders) => _orders = orders;
+        public OrdersController(IOrderService orders, IBackgroundJobClient jobs, ILogger<OrdersController> logger)
+        {
+            _orders = orders;
+            _jobs = jobs;
+            _logger = logger;
+        }
 
         // GET api/orders  (my orders)
         [HttpGet]
@@ -49,8 +58,18 @@ namespace EcommerceStore.Controllers
                 return Problem(title: "Unable to create order. Your cart is empty or some items are no longer available.",
                                statusCode: StatusCodes.Status409Conflict);
 
+            try
+            {
+                _jobs.Enqueue<EmailJobs>(job => job.SendOrderConfirmationAsync(order.OrderId));
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Could not queue the confirmation email for order {OrderId}", order.OrderId);
+            }
+            
             // reload so product images etc. are populated
             var created = await _orders.GetOrderByIdAsync(order.OrderId) ?? order;
+            
             return CreatedAtAction(nameof(GetById), new { id = created.OrderId }, created.ToDetailDto(BaseUrl));
         }
 

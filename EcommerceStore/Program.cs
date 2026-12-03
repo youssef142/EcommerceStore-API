@@ -16,6 +16,9 @@ using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using Serilog;
 using Serilog.Sinks.SystemConsole.Themes;
+using EcommerceStore.Jobs;
+using Hangfire;
+using Hangfire.InMemory;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -170,6 +173,28 @@ builder.Services.AddOutputCache(options =>
 });
 
 // ---------------------------------------------------------------------------
+// Hangfire
+// ---------------------------------------------------------------------------
+builder.Services.AddHangfire(config =>
+{
+    config
+        .SetDataCompatibilityLevel(CompatibilityLevel.Version_180)
+        .UseSimpleAssemblyNameTypeSerializer()
+        .UseRecommendedSerializerSettings();
+
+    if (builder.Environment.IsDevelopment())
+    {
+        config.UseSqlServerStorage(builder.Configuration.GetConnectionString("SqlServerConnection"));
+    }
+    else
+    {
+        config.UseInMemoryStorage();   // jobs are lost on restart;
+    }
+});
+builder.Services.AddHangfireServer();  
+builder.Services.AddScoped<EmailJobs>();
+
+// ---------------------------------------------------------------------------
 // Application services (repositories / services unchanged in structure)
 // ---------------------------------------------------------------------------
 builder.Services.AddScoped(typeof(IRepository<>), typeof(Repository<>));
@@ -275,12 +300,23 @@ app.UseHttpsRedirection();
 app.UseStaticFiles();        // serves wwwroot/images/products and wwwroot/uploads/products
 
 app.UseRouting();
-app.UseCors("react");        // must be before authentication
+
+app.UseCors(); 
+
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
-app.UseOutputCache();        // after CORS and authorization; serves/stores [OutputCache] endpoints
 
-app.MapControllers();
+app.UseOutputCache();
+
+if (app.Environment.IsDevelopment())
+{
+    app.UseHangfireDashboard("/hangfire", new DashboardOptions
+    {
+        Authorization = new[] { new OpenDashboardAuthorizationFilter() }
+    });
+}
+
+app.MapControllers().RequireCors("react");
 
 app.Run();

@@ -1,7 +1,7 @@
-using System.Net;
 using EcommerceStore.Dtos;
 using EcommerceStore.Infrastructure;
-using EcommerceStore.Services.Interfaces;
+using EcommerceStore.Jobs;
+using Hangfire;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 
@@ -10,35 +10,31 @@ namespace EcommerceStore.Controllers
     [Route("api/contact")]
     public class ContactController : ApiControllerBase
     {
-        private readonly IEmailService _email;
+        private readonly IBackgroundJobClient _jobs;
         private readonly IConfiguration _config;
         private readonly ILogger<ContactController> _logger;
 
-        public ContactController(IEmailService email, IConfiguration config, ILogger<ContactController> logger)
+        public ContactController(IBackgroundJobClient jobs, IConfiguration config, ILogger<ContactController> logger)
         {
-            _email = email;
+            _jobs = jobs;
             _config = config;
             _logger = logger;
         }
 
         [HttpPost]
         [EnableRateLimiting("contact")]
-        public async Task<IActionResult> Send(ContactRequest request, CancellationToken cancellationToken)
+        public IActionResult Send(ContactRequest request)
         {
-            var supportEmail = _config["Contact:SupportEmail"];
-            if (string.IsNullOrWhiteSpace(supportEmail))
+            // fail fast: a missing setting can't be fixed by retrying a background job
+            if (string.IsNullOrWhiteSpace(_config["Contact:SupportEmail"]))
                 throw new InvalidOperationException("Contact:SupportEmail is not configured.");
 
-            // Strip line breaks from the subject (header injection) and HTML-encode everything user-supplied.
-            var subject = "[Contact] " + request.Subject.ReplaceLineEndings(" ");
-            var body =
-                $"<p><strong>From:</strong> {WebUtility.HtmlEncode(request.Name)} &lt;{WebUtility.HtmlEncode(request.Email)}&gt;</p>" +
-                $"<p>{WebUtility.HtmlEncode(request.Message).ReplaceLineEndings("<br>")}</p>";
+            _jobs.Enqueue<EmailJobs>(job =>
+                job.SendContactMessageAsync(request.Name, request.Email, request.Subject, request.Message));
 
-            await _email.SendAsync(supportEmail, subject, body, request.Email, request.Name, cancellationToken);
+            _logger.LogInformation("Contact message from {Email} queued", request.Email);
 
-            _logger.LogInformation("Contact form submitted by {Email}", request.Email);
-            return Ok(new { message = "Thank you for contacting us! We'll get back to you soon." });
+            return Accepted(new { message = "Thank you for contacting us! We'll get back to you soon." });
         }
     }
 }

@@ -17,12 +17,18 @@ namespace EcommerceStore.Controllers
         private readonly IBackgroundJobClient _jobs;
         private readonly ILogger<OrdersController> _logger;
         private readonly IOrderService _orders; 
+        private readonly IConfiguration _config;
 
-        public OrdersController(IOrderService orders, IBackgroundJobClient jobs, ILogger<OrdersController> logger)
+        public OrdersController(
+            IOrderService orders,
+            IBackgroundJobClient jobs,
+            ILogger<OrdersController> logger,
+            IConfiguration config)
         {
             _orders = orders;
             _jobs = jobs;
             _logger = logger;
+            _config = config;
         }
 
         // GET api/orders  (my orders)
@@ -61,10 +67,16 @@ namespace EcommerceStore.Controllers
             try
             {
                 _jobs.Enqueue<EmailJobs>(job => job.SendOrderConfirmationAsync(order.OrderId));
+
+                // DELAYED job: in 24 hours (configurable) check whether the order is still Pending.
+                var alertHours = Math.Max(_config.GetValue<double?>("Jobs:PendingOrderAlertHours") ?? 24, 0);
+                _jobs.Schedule<OrderJobs>(
+                    job => job.FlagIfStillPendingAsync(order.OrderId),
+                    TimeSpan.FromHours(alertHours));
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Could not queue the confirmation email for order {OrderId}", order.OrderId);
+                _logger.LogError(ex, "Could not queue the background jobs for order {OrderId}", order.OrderId);
             }
             
             // reload so product images etc. are populated

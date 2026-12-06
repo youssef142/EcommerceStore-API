@@ -97,6 +97,20 @@ namespace EcommerceStore.Repositories
             }
         }
 
+        public async Task<int> DeleteGuestCartsInactiveSinceAsync(DateTime cutoffUtc, CancellationToken cancellationToken = default)
+        {
+            var staleCartIds = _dbSet
+                .Where(c => c.IsGuest && c.UserId == null && c.UpdatedAt < cutoffUtc)
+                .Select(c => c.CartId);
+
+            await _context.CartItems
+                .Where(ci => staleCartIds.Contains(ci.CartId))
+                .ExecuteDeleteAsync(cancellationToken);
+
+            return await _dbSet
+                .Where(c => c.IsGuest && c.UserId == null && c.UpdatedAt < cutoffUtc)
+                .ExecuteDeleteAsync(cancellationToken);
+        }
         // ✅ UTILITY METHOD
         public async Task<bool> CartExistsAsync(string? userId, string? sessionId)
         {

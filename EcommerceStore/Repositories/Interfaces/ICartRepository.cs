@@ -15,6 +15,7 @@ namespace EcommerceStore.Repositories.Interfaces
         Task RemoveCartItemAsync(CartItem cartItem);
         Task ClearCartAsync(int cartId);
         Task DeleteCartAsync(int cartId);
+        Task<int> DeleteGuestCartsInactiveSinceAsync(DateTime cutoffUtc, CancellationToken cancellationToken = default);
 
         // ✅ UTILITY METHODS
         Task<bool> CartExistsAsync(string? userId, string? sessionId);

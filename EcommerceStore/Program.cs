@@ -193,6 +193,7 @@ builder.Services.AddHangfire(config =>
 });
 builder.Services.AddHangfireServer();  
 builder.Services.AddScoped<EmailJobs>();
+builder.Services.AddScoped<CartCleanupJobs>();
 
 // ---------------------------------------------------------------------------
 // Application services (repositories / services unchanged in structure)
@@ -281,6 +282,22 @@ using (var scope = app.Services.CreateScope())
     }
 }
 
+try
+{
+    var recurringJobs = app.Services.GetRequiredService<IRecurringJobManager>();
+
+    recurringJobs.AddOrUpdate<CartCleanupJobs>(
+        "cleanup-guest-carts",
+        job => job.DeleteAbandonedGuestCartsAsync(),
+        Cron.Daily(3),                                   // every day at 03:00 UTC
+        new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+}
+catch (Exception ex)
+{
+    app.Logger.LogError(ex, "Could not register the recurring jobs.");
+}
+
+
 // ---------------------------------------------------------------------------
 // HTTP pipeline
 // ---------------------------------------------------------------------------
@@ -301,7 +318,7 @@ app.UseStaticFiles();        // serves wwwroot/images/products and wwwroot/uploa
 
 app.UseRouting();
 
-app.UseCors(); 
+app.UseCors("react");
 
 app.UseRateLimiter();
 app.UseAuthentication();
@@ -317,6 +334,6 @@ if (app.Environment.IsDevelopment())
     });
 }
 
-app.MapControllers().RequireCors("react");
+app.MapControllers();
 
 app.Run();

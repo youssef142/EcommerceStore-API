@@ -195,6 +195,7 @@ builder.Services.AddHangfireServer();
 builder.Services.AddScoped<EmailJobs>();
 builder.Services.AddScoped<CartCleanupJobs>();
 builder.Services.AddScoped<OrderJobs>();
+builder.Services.AddScoped<InventoryJobs>();
 
 // ---------------------------------------------------------------------------
 // Application services (repositories / services unchanged in structure)

@@ -3,6 +3,8 @@ using EcommerceStore.Repositories.Interfaces;
 using EcommerceStore.Services.Interfaces;
 using EcommerceStore.Dtos;
 using EcommerceStore.Infrastructure;
+using EcommerceStore.Jobs;
+using Hangfire;
 
 namespace EcommerceStore.Services
 {
@@ -12,17 +14,22 @@ namespace EcommerceStore.Services
         private readonly ICartService _cartService;
         private readonly ILogger<OrderService> _logger;
         private readonly CatalogCache _catalogCache;
-
+        private readonly IBackgroundJobClient _jobs;
+        private readonly IConfiguration _config;
         public OrderService(
             IUnitOfWork unitOfWork,
             ICartService cartService,
             ILogger<OrderService> logger,
-            CatalogCache catalogCache)
+            CatalogCache catalogCache,
+            IBackgroundJobClient jobs,
+            IConfiguration config)
         {
             _unitOfWork = unitOfWork;
             _cartService = cartService;
             _logger = logger;
             _catalogCache = catalogCache;
+            _jobs = jobs;
+            _config = config;
         }
 
         public async Task<Order?> CreateOrderAsync(string userId, CheckoutRequest checkoutModel)
@@ -77,6 +84,10 @@ namespace EcommerceStore.Services
                 await _unitOfWork.Orders.AddAsync(order);
                 await _unitOfWork.SaveChangesAsync();
 
+                // Products whose stock this order pushes below the alert threshold
+                var lowStockThreshold = _config.GetValue<int?>("Inventory:LowStockThreshold") ?? 5;
+                var lowStockProductIds = new List<int>();
+
                 // Create order items and update product stock
                 foreach (var cartItem in cart.CartItems)
                 {
@@ -96,7 +107,15 @@ namespace EcommerceStore.Services
                     var product = await _unitOfWork.Products.GetByIdAsync(cartItem.ProductId);
                     if (product != null)
                     {
+                        var stockBefore = product.StockQuantity;
                         product.StockQuantity -= cartItem.Quantity;
+
+                        // Alert only when stock CROSSES the threshold (or just ran out), not on every later order
+                        if ((stockBefore > lowStockThreshold && product.StockQuantity <= lowStockThreshold) ||
+                            (stockBefore > 0 && product.StockQuantity == 0))
+                        {
+                            lowStockProductIds.Add(product.ProductId);
+                        }
                         _unitOfWork.Products.Update(product);
                     }
                 }
@@ -107,6 +126,21 @@ namespace EcommerceStore.Services
                 // Commit transaction
                 await _unitOfWork.CommitTransactionAsync();
                 await _catalogCache.ProductsChangedAsync(order.OrderItems.Select(i => i.ProductId)); // after commit
+
+                // Fire-and-forget alert. Queued AFTER the commit (the job must see the new stock) and wrapped
+                // in its own try/catch: a queuing problem must never make a saved order look like a failure.
+                if (lowStockProductIds.Count > 0)
+                {
+                    try
+                    {
+                        var lowStockIds = lowStockProductIds.ToArray();
+                        _jobs.Enqueue<InventoryJobs>(job => job.SendLowStockAlertAsync(lowStockIds));
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogError(ex, "Could not queue the low-stock alert for order {OrderNumber}", orderNumber);
+                    }
+                }
 
                 _logger.LogInformation("Order created successfully: {OrderNumber} for user {UserId}", 
                     orderNumber, userId);

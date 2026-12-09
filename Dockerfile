@@ -35,7 +35,7 @@ RUN dotnet publish EcommerceStore/EcommerceStore.csproj \
 
 
 # Production stage
-FROM mcr.microsoft.com/dotnet/aspnet:10.0-alpine AS production
+FROM mcr.microsoft.com/dotnet/aspnet:11.0-alpine AS production
 
 WORKDIR /app
 

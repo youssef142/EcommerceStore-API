@@ -1,6 +1,6 @@
 
 # Development stage
-FROM mcr.microsoft.com/dotnet/sdk:10.0-alpine AS development
+FROM mcr.microsoft.com/dotnet/sdk:11.0-alpine AS development
 
 WORKDIR /src
 
@@ -19,7 +19,7 @@ CMD ["dotnet", "watch", "run", "--no-launch-profile", "--urls", "http://0.0.0.0:
 
 
 # Build stage
-FROM mcr.microsoft.com/dotnet/sdk:10.0-alpine AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0-alpine AS build
 
 WORKDIR /src
 

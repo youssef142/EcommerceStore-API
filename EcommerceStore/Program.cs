@@ -220,6 +220,8 @@ builder.Services.AddTransient<IEmailService, EmailSender>();
 
 builder.Services.AddHttpContextAccessor(); // CartService reads the user / X-Cart-Id header
 
+builder.Services.AddHealthChecks();
+
 // ---------------------------------------------------------------------------
 // API plumbing
 // ---------------------------------------------------------------------------
@@ -337,5 +339,7 @@ if (app.Environment.IsDevelopment())
 }
 
 app.MapControllers();
+
+app.MapHealthChecks("/health");
 
 app.Run();

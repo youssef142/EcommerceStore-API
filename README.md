@@ -1,3 +1,5 @@
+![CI](https://github.com/youssef142/EcommerceStore-API/actions/workflows/ci.yml/badge.svg)
+
 # E-Commerce Store API
 
 A RESTful e-commerce backend built with **ASP.NET Core (.NET 10)**. It started as an MVC web app and was redesigned as a stateless API so any front end (a React SPA is planned in a separate repo) can consume it.

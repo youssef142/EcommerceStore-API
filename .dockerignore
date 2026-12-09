@@ -28,3 +28,6 @@ secrets/
 # Docker files not needed by the application build
 Dockerfile*
 docker-compose*.yml
+
+# Tests
+EcommerceStore.Tests/

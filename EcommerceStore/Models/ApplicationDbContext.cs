@@ -108,12 +108,8 @@ namespace EcommerceStore.Models
         }
     }
 
-    // 3. Add SQLite specific context
-    public class SqliteDbContext : ApplicationDbContext
+    public class PostgresDbContext : ApplicationDbContext
     {
-        public SqliteDbContext(DbContextOptions<SqliteDbContext> options)
-            : base(options)
-        {
-        }
+        public PostgresDbContext(DbContextOptions<PostgresDbContext> options) : base(options) { }
     }
 }

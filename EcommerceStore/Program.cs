@@ -25,14 +25,15 @@ var builder = WebApplication.CreateBuilder(args);
 // ---------------------------------------------------------------------------
 // Logging (Serilog)
 // ---------------------------------------------------------------------------
-Log.Logger = new LoggerConfiguration()
+var logConfig = new LoggerConfiguration()
     .MinimumLevel.Information()
-    .WriteTo.Console(theme: AnsiConsoleTheme.Code)
-    .WriteTo.File("logs/ecommerce-.txt", rollingInterval: RollingInterval.Day)
-    .WriteTo.Seq("http://localhost:5341")
-    .CreateLogger();
+    .WriteTo.Console(theme: AnsiConsoleTheme.Code);
 
-builder.Host.UseSerilog();
+if (builder.Environment.IsDevelopment())
+    logConfig.WriteTo.File("logs/ecommerce-.txt", rollingInterval: RollingInterval.Day)
+             .WriteTo.Seq("http://localhost:5341");
+
+Log.Logger = logConfig.CreateLogger();
 
 // ---------------------------------------------------------------------------
 // Database (unchanged: SQL Server in Development, SQLite elsewhere)
@@ -44,8 +45,8 @@ if (builder.Environment.IsDevelopment())
 }
 else
 {
-    builder.Services.AddDbContext<ApplicationDbContext, SqliteDbContext>(options =>
-        options.UseSqlite(builder.Configuration.GetConnectionString("SqliteConnection")));
+    builder.Services.AddDbContext<ApplicationDbContext, PostgresDbContext>(options =>
+        options.UseNpgsql(builder.Configuration.GetConnectionString("PostgresConnection")));
 }
 
 // ---------------------------------------------------------------------------

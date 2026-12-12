@@ -96,8 +96,10 @@ secrets/
 !.env.example
 !.env.sample
 !.env.template
-!.env.app.example
-!.env.db.example
+!.env.app.dev.example
+!.env.db.dev.example
+!.env.app.prod.example
+!.env.db.prod.example
 docker-build/
 .docker/
 

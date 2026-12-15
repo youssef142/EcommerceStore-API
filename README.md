@@ -6,6 +6,14 @@ A RESTful e-commerce backend built with **ASP.NET Core (.NET 10)**. It started a
 
 It covers the full shop flow (catalog, guest and signed-in carts, checkout, orders, admin management) plus production-style concerns: **JWT authentication, layered caching with Redis, background jobs with Hangfire, rate limiting, structured logging and Docker Compose**.
 
+**Live API:** https://ecommercestore-api-production.up.railway.app (hosted on Railway, PostgreSQL on Neon)
+
+```bash
+curl "https://ecommercestore-api-production.up.railway.app/api/products?pageSize=5"
+curl "https://ecommercestore-api-production.up.railway.app/health"
+```
+Swagger and the Hangfire dashboard are enabled in Development only, so they are not exposed on the live URL.
+
 ---
 
 ## Features
@@ -24,11 +32,12 @@ It covers the full shop flow (catalog, guest and signed-in carts, checkout, orde
 **Platform**
 - JWT authentication with ASP.NET Core Identity, roles (`Admin`, `Customer`) and **Google sign-in** (ID-token validation)
 - **Layered caching**: output cache + HybridCache (in-memory + Redis)
-- **Background jobs** with Hangfire: order-confirmation and contact-form emails with automatic retries
+- **Background jobs** with Hangfire: order-confirmation and contact-form emails, low-stock alerts, pending-order checks and a daily guest-cart cleanup, with automatic retries
 - Rate limiting on login, register and contact endpoints
 - Global exception handling with RFC 7807 problem responses
-- Swagger/OpenAPI (Development), Serilog logging (console, file, Seq)
-- Docker Compose setup for development and production-style runs
+- Swagger/OpenAPI (Development), Serilog logging (console everywhere; rolling file and Seq in Development)
+- **Two databases by environment**: SQL Server in Development, PostgreSQL in production (Neon), each with its own EF Core migrations
+- Docker Compose setup for development and production-style runs; deployed on Railway
 
 ---
 
@@ -40,7 +49,7 @@ flowchart LR
     API -->|"catalog GET"| OC["Output cache (60 s)"]
     OC -->|miss| HC["HybridCache: memory (L1)"]
     HC -->|miss| RD[("Redis (L2)")]
-    HC -->|miss| DB[("SQL Server")]
+    HC -->|miss| DB[("SQL Server (dev) / PostgreSQL (prod)")]
     API -->|"Enqueue"| HF["Hangfire workers"]
     HF --> DB
     HF --> SMTP["SMTP email"]
@@ -58,7 +67,7 @@ EcommerceStore/
 ├── Infrastructure/         Base controller, exception handler, JWT service, cache helpers
 ├── Jobs/                   Hangfire background jobs
 ├── Models/                 EF Core entities, DbContexts, seed data
-├── Migrations/             SQL Server and SQLite migrations
+├── Migrations/             SQL Server (dev) and PostgreSQL (prod) migrations
 ├── Repositories/           Generic + specific repositories, Unit of Work
 ├── Services/               Business logic, email, image storage
 └── wwwroot/
@@ -73,14 +82,14 @@ EcommerceStore/
 | Area | Technology |
 |---|---|
 | Framework | ASP.NET Core Web API, .NET 10, C# |
-| Data | Entity Framework Core 10 (Code-First), SQL Server (development), SQLite (temporary production profile) |
+| Data | Entity Framework Core 10 (Code-First), SQL Server (development), PostgreSQL via Npgsql (production, Neon) |
 | Auth | ASP.NET Core Identity, JWT bearer, Google ID-token sign-in |
 | Caching | Output caching (tags), HybridCache, Redis |
-| Background jobs | Hangfire (SQL Server storage in development, in-memory otherwise) |
+| Background jobs | Hangfire (SQL Server storage in development, in-memory in production) |
 | Email | MailKit (SMTP) |
-| Logging | Serilog (console, rolling file, Seq) |
+| Logging | Serilog (console; rolling file and Seq in Development) |
 | API docs | Swagger / Swashbuckle |
-| DevOps | Docker, Docker Compose (health checks, named volumes) |
+| DevOps | Docker, Docker Compose (health checks, named volumes), GitHub Actions CI, Railway (hosting), Neon (PostgreSQL) |
 | Patterns | Repository, Unit of Work, Service layer, DTOs, dependency injection |
 
 ---
@@ -91,14 +100,16 @@ EcommerceStore/
 - [.NET 10 SDK](https://dotnet.microsoft.com/download)
 - Docker Desktop (for the Docker route, or just to run Redis/SQL Server)
 - SQL Server (local) if you run without Docker
+- PostgreSQL is **not** needed locally: it is only used when the app runs outside Development
 
 ### Option A: Docker (recommended)
 
-1. Copy the example environment file and set a strong password:
+1. Copy the example environment files and set a strong password:
    ```bash
-   cp .env.dev.example .env.dev
+   cp .env.app.dev.example .env.app.dev
+   cp .env.db.dev.example .env.db.dev
    ```
-   `.env.dev` holds the SQL Server password, the SQL Server connection string and the Redis connection string. It is git-ignored.
+   `.env.db.dev` holds the SQL Server `sa` password. `.env.app.dev` holds the app settings: `ConnectionStrings__SqlServerConnection` (use the same password), the Redis connection string and job settings. Both are git-ignored.
 2. Start the stack (API + SQL Server + Redis):
    ```bash
    docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
@@ -128,7 +139,30 @@ The app logs `Cache provider: Redis` (or `in-memory`) at startup.
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 ```
-Required variables: `JWT_KEY`, and `CORS_ORIGIN` if you use it in your compose file. Redis runs as a cache-only container (no persistence, 128 MB, LRU eviction); uploads use a named volume.
+Copy `.env.example` to `.env` and set `JWT_KEY`, `CORS_ORIGIN` and `POSTGRES_PASSWORD`.
+
+This starts the API, a **PostgreSQL 17** container (data in the `pgdata` volume, no published port, health-checked before the API starts) and Redis as a cache-only container (no persistence, 128 MB, LRU eviction). Uploads use a named volume. The app applies the PostgreSQL migrations on startup.
+
+---
+
+## Deployment (Railway + Neon)
+
+The live API runs from the repository's `Dockerfile` (`production` stage) on Railway, with PostgreSQL on Neon. Railway ignores the compose files and reads its variables from the service settings:
+
+| Variable | Value |
+|---|---|
+| `ASPNETCORE_ENVIRONMENT` | `Production` |
+| `Jwt__Key` | Random string, 32+ characters |
+| `ConnectionStrings__PostgresConnection` | Npgsql format: `Host=<neon-host>;Database=<db>;Username=<user>;Password=<pwd>;SSL Mode=Require`. Use Neon's **direct** (non-pooler) host, because the app runs migrations on startup |
+| `Cors__Origins__0` | Front-end origin |
+| `App__PublicBaseUrl` | `https://ecommercestore-api-production.up.railway.app` |
+| `Smtp__*`, `Contact__SupportEmail` | Email delivery |
+
+Notes:
+- **Redis is optional.** Leave `ConnectionStrings__Redis` empty and the cache runs in memory only (the startup log shows `Cache provider: in-memory`).
+- **Hangfire uses in-memory storage in production**, so queued jobs are lost on restart and the recurring cleanup job re-registers at startup. This also lets Neon's free compute suspend when idle; polling a database-backed Hangfire store would keep it awake.
+- **Logs:** Railway collects the console output. Use the service's *Deployments* tab (Deploy Logs) or `railway logs`.
+- Uploaded images are stored on the container's file system. Mount a Railway volume at `/app/wwwroot/uploads` if they must survive redeploys.
 
 ---
 
@@ -139,8 +173,8 @@ Settings come from `appsettings.json`, user secrets or environment variables (`_
 | Setting | Purpose |
 |---|---|
 | `Jwt:Key` / `Jwt:Issuer` / `Jwt:Audience` / `Jwt:ExpiryMinutes` | Token signing and lifetime (key must be 32+ characters) |
-| `ConnectionStrings:SqlServerConnection` | Database in Development |
-| `ConnectionStrings:SqliteConnection` | Database outside Development |
+| `ConnectionStrings:SqlServerConnection` | Database in Development (SQL Server) |
+| `ConnectionStrings:PostgresConnection` | Database outside Development (PostgreSQL) |
 | `ConnectionStrings:Redis` | Redis for HybridCache. Empty = in-memory only |
 | `Cors:Origins` | Allowed front-end origins (array) |
 | `App:PublicBaseUrl` | Public URL used to build image URLs (set in production) |
@@ -213,8 +247,11 @@ Two layers cache only the public catalog; everything private is never cached.
 |---|---|---|
 | Order confirmation email | After a successful checkout | Fire-and-forget, 5 retries with back-off |
 | Contact form email | `POST /api/contact` (returns `202 Accepted`) | Same retry policy |
+| Low-stock alert | After checkout, for products at or below `Inventory:LowStockThreshold` | Same retry policy |
+| Pending-order check | Scheduled after an order is placed (`Jobs:PendingOrderAlertHours`) | Flags orders that are still pending |
+| Guest cart cleanup | Recurring, daily at 03:00 UTC | Deletes abandoned guest carts (`Jobs:GuestCartRetentionDays`) |
 
-Storage is SQL Server in Development (jobs survive restarts) and in-memory elsewhere while the production database is temporary. The dashboard is exposed at `/hangfire` **in Development only**.
+Storage is SQL Server in Development (jobs survive restarts) and in-memory in production. The dashboard is exposed at `/hangfire` **in Development only**.
 
 ---
 
@@ -231,16 +268,21 @@ Storage is SQL Server in Development (jobs survive restarts) and in-memory elsew
 
 ## Database migrations
 
+The project keeps one migration set per provider: SQL Server for Development and PostgreSQL for production. Whenever you change an entity, add a migration to **both**.
+
 ```bash
 # SQL Server (Development)
 dotnet ef migrations add <Name> --context SqlServerDbContext --output-dir Migrations/SqlServerMigrations
 
-# SQLite (the app registers it only outside Development, so run the tools in that mode)
-export ASPNETCORE_ENVIRONMENT=Production Jwt__Key="temporary-key-for-ef-tools-0123456789abcdef"
-dotnet ef migrations add <Name> --context SqliteDbContext --output-dir Migrations/SqliteMigrations
+# PostgreSQL (the app registers it only outside Development, so run the tools in that mode).
+# A live PostgreSQL server is NOT needed: the tools only read the model.
+export ASPNETCORE_ENVIRONMENT=Production
+export Jwt__Key="temporary-key-for-ef-tools-0123456789abcdef"
+export ConnectionStrings__PostgresConnection="Host=localhost;Database=x;Username=x;Password=x"
+dotnet ef migrations add <Name> --context PostgresDbContext --output-dir Migrations/PostgresMigrations
 ```
-(PowerShell: `$env:ASPNETCORE_ENVIRONMENT="Production"; $env:Jwt__Key="..."`.)
-Check for drift with `dotnet ef migrations has-pending-model-changes --context <Context>`.
+(PowerShell: `$env:ASPNETCORE_ENVIRONMENT="Production"` and so on for each variable.)
+Check for drift with `dotnet ef migrations has-pending-model-changes --context <Context>`. Migrations are applied automatically on startup.
 
 
 ## License
